@@ -56,7 +56,7 @@
     },
     {
       "name": "debug_detach",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_terminate",
@@ -64,27 +64,27 @@
     },
     {
       "name": "debug_continue",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_interrupt",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_step_into",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_step_line",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_step_over",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_step_out",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_call",
@@ -120,7 +120,7 @@
     },
     {
       "name": "debug_read_memory",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_write_memory",
@@ -128,7 +128,7 @@
     },
     {
       "name": "debug_eval",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_threads",
@@ -136,7 +136,7 @@
     },
     {
       "name": "debug_switch_thread",
-      "state": "inherit"
+      "state": "review"
     },
     {
       "name": "debug_stack",
@@ -178,7 +178,7 @@
   ],
   "saferAlternatives": [
     "Set DELPHI_MCP_READONLY=1 so debug_write_memory, debug_set_register, breakpoint write actions, and debug_call refuse instead of mutating the live process.",
-    "Prefer debug_check_environment, debug_status, debug_registers, debug_read_memory, debug_eval, debug_variables, debug_globals, debug_fields, debug_stack, debug_modules, and debug_disassemble for inspection without changing process state.",
-    "Keep compile, build, debug_launch, debug_attach, debug_terminate, debug_set_breakpoint, debug_write_memory, debug_set_register, and debug_call on review: they build software or mutate a live Windows process."
+    "Use debug_check_environment, debug_status, debug_threads, or debug_modules when their metadata is sufficient for the task.",
+    "Review build, process control, direct memory access, and expression evaluation before use. These operations can execute code, change debugger or process state, or expose sensitive process data."
   ]
 }

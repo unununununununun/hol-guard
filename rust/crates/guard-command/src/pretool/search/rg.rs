@@ -102,7 +102,7 @@ fn config_cannot_add_arguments(arguments: &[String], context: ReadContext<'_>) -
 
 /// Short options that take the next argument as their value, as the parsed
 /// pass below reads them.
-const RG_SHORT_VALUE_OPTIONS: [char; 13] = [
+pub(super) const RG_SHORT_VALUE_OPTIONS: [char; 13] = [
     'e', 'f', 'g', 'A', 'B', 'C', 'E', 'j', 'm', 'M', 'r', 't', 'T',
 ];
 
@@ -673,8 +673,8 @@ mod tests {
             ffreport_absent: false,
             ..Default::default()
         };
-        let r = repo.display();
-        let h = home.display();
+        let r = crate::test_shell_paths::shell_word(&repo);
+        let h = crate::test_shell_paths::shell_word(&home);
         for (command, allowed) in [
             (format!("rg -ln x {r}/src"), true),
             // The operand is not there: the search prints an error and
