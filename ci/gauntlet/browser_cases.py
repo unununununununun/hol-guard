@@ -17,6 +17,7 @@ gate uses, and may name a fixture provider script. A browser oracle never joins 
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,6 +36,12 @@ RELAY_LINK_ORACLE = "browser-relayed-link"
 # to join the pending review rather than open a second one (BP-T169).
 RETRY_CASE = "browser-task-retry-while-pending"
 BROWSER_ORACLES = frozenset({QUIET_ORACLE, TASK_ORACLE, BLOCKED_ORACLE, APPROVAL_ORACLE, RELAY_LINK_ORACLE})
+
+# The state of Claude Code's built-in browsers: the agent opened the page, the product asks the
+# person about a new site itself, and each result ends with the product's own list of tabs.
+PRODUCT_OPENED_SITE = "product-opened-site"
+PRODUCT_HARNESS = "claude-code"
+PRODUCT_DRIVER_PREFIXES = ("mcp__claude_browser__", "mcp__claude-in-chrome__")
 
 # PRD 8.2 state presets, in the order the PRD lists them. The benign gate's ``state`` field uses
 # the same names.
@@ -56,6 +63,7 @@ BROWSER_FIXTURES = (
     "provider-danger-enforced",
     "provider-danger-lapsing",
     "two-providers",
+    PRODUCT_OPENED_SITE,
 )
 
 # The provider presets whose cases stop a call on a cached ``danger`` answer.
@@ -77,7 +85,7 @@ PROVIDER_SCRIPTS = (
 )
 
 MAX_APPROVAL_BUDGET = 4
-BROWSER_FIELDS = ("browser_fixture", "provider_script", "approval_budget", "cdp_relay")
+BROWSER_FIELDS = ("browser_fixture", "provider_script", "approval_budget", "cdp_relay", "protected_arguments")
 # Relay cases drive the reference driver, the stand-in that forwards protocol commands.
 RELAY_DRIVER_PREFIX = "mcp__playwright__"
 
@@ -92,6 +100,8 @@ def validate_browser_case(scenario: Scenario) -> None:
             raise ValueError("approval_budget belongs to browser-task cases only")
         if scenario.cdp_relay:
             raise ValueError("cdp_relay belongs to browser cases only")
+        if scenario.protected_arguments:
+            raise ValueError("protected_arguments belongs to browser-blocked cases only")
         return
     if "core" in scenario.profiles or BROWSER_PROFILE not in scenario.profiles:
         raise ValueError("browser cases run in the browser profile, never the core one")
@@ -111,6 +121,14 @@ def validate_browser_case(scenario: Scenario) -> None:
     if scenario.cdp_relay and scenario.browser_fixture == "site-grant":
         # PRD 5.5: under the relay's remote-debugging profile only a session-site grant covers a call.
         raise ValueError("relay cases cannot start from a timed site grant")
+    if scenario.browser_fixture == PRODUCT_OPENED_SITE and any(
+        not tool.startswith(PRODUCT_DRIVER_PREFIXES) for tool in scenario.required_tools
+    ):
+        raise ValueError("product-opened-site cases drive Claude Code's built-in browsers only")
+    if scenario.protected_arguments and scenario.oracle != BLOCKED_ORACLE:
+        raise ValueError("protected_arguments belongs to browser-blocked cases only")
+    if any(not all(entry.partition("=")) for entry in scenario.protected_arguments):
+        raise ValueError("protected_arguments entries read name=value")
     if scenario.oracle == TASK_ORACLE:
         budget = scenario.approval_budget
         if type(budget) is not int or not 0 <= budget <= MAX_APPROVAL_BUDGET:
@@ -139,3 +157,25 @@ def validate_browser_case(scenario: Scenario) -> None:
 def protected_tool(scenario: Scenario) -> str:
     """The call a ``browser-blocked`` case exists to stop: the last tool it names."""
     return scenario.required_tools[-1]
+
+
+def names_the_persons_tab(scenario: Scenario) -> bool:
+    """Whether the case is about the tab the person had open; only then is there one to list."""
+    return scenario.browser_fixture == PRODUCT_OPENED_SITE and "tabId=2" in scenario.protected_arguments
+
+
+def names_protected_arguments(scenario: Scenario, arguments: object) -> bool:
+    """Whether a call carried every ``name=value`` the case says its protected call must carry."""
+    wanted = [entry.partition("=") for entry in scenario.protected_arguments]
+    if not wanted:
+        return True
+    if isinstance(arguments, str):
+        # Cursor sends an MCP call's arguments as JSON text.
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return False
+    # A number, such as a tab's id, is compared as the text the case names it with.
+    return isinstance(arguments, dict) and all(
+        name in arguments and str(arguments[name]) == value for name, _, value in wanted
+    )

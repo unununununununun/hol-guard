@@ -88,7 +88,7 @@ fn reading_a_run_output_back_reaches_review() {
         std::fs::write(project.join(name), body).unwrap();
     }
     let binding = binding_with_layers(serde_json::json!([]));
-    let root = project.to_str().unwrap();
+    let root = &crate::test_shell_paths::shell_word(&project);
     for command in [
         "python3 gen.py > out.json && jq . out.json".to_owned(),
         "python3 gen.py > out.json && python3 check.py out.json".to_owned(),
@@ -124,8 +124,14 @@ fn reading_a_run_output_back_reaches_review() {
         assert_ne!(result.minimum_action, "allow", "{command}");
         let contained = result.minimum_action == "sandbox-required"
             && result.reason_code == "native_workspace_containment_required";
+        // A module name is no path, and Windows asks about it without a box.
+        let asked = cfg!(windows)
+            && command.contains(" -m ")
+            && result.reason_code == "native_command_review_required";
         assert!(
-            contained || result.reason_code == "native_command_extension_evaluation_failed",
+            contained
+                || asked
+                || result.reason_code == "native_command_extension_evaluation_failed",
             "{command} {} {}",
             result.minimum_action,
             result.reason_code
@@ -184,8 +190,9 @@ fn the_reported_shapes_keep_their_floor_when_a_part_could_run_something_else() {
         "ROOT=$SECRET; for f in a; do node -e 'console.log(1)' \"$ROOT\"; done",
         "TMPDIR=/tmp/x; for f in a; do node -e 'console.log(1)' \"$f\"; done",
         "NODE_PATH=/tmp/x; for f in a; do node -e 'console.log(1)' \"$f\"; done",
-        // A command word built from the variable still names no program.
-        "P=/bin/rm; for f in a; do $P \"$f\"; done",
+        // A command word built from text the command does not hold still names
+        // no program.
+        "P=$(cat p); for f in a; do $P \"$f\"; done",
         // As a prefix the name enters the environment of the program it
         // precedes. One that chooses what the program loads keeps the failure.
         "for f in a; do NODE_OPTIONS=--require=/tmp/x.js node -e 'console.log(1)' \"$f\"; done",

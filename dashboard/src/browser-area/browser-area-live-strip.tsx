@@ -10,6 +10,7 @@ import {
   type BrowserLiveSession,
   type BrowserLiveStep,
 } from "./browser-area-live-api";
+import { runsAtText } from "../browser-call/browser-runs-at";
 import { browserErrorMessage } from "./browser-area-model";
 import { ACTION, Empty, Section } from "./browser-area-rows";
 
@@ -30,6 +31,7 @@ const VERB_LABEL: Record<string, string> = {
   act: "Clicked or typed",
   transfer: "Moved a file",
   control: "Controlled the browser",
+  moved: "The page moved to",
   pay: "Payment step",
   delete: "Delete step",
   send: "Send step",
@@ -238,7 +240,7 @@ function LiveSession(props: Controls & { live: BrowserLiveSession }) {
             {live.harness}
             <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATE_TONE[live.state]}`}>{STATE_LABEL[live.state]}</span>
           </h3>
-          <p className="mt-0.5 text-sm text-brand-dark/75">{browserKindLabel(live.browser)}</p>
+          <p className="mt-0.5 text-sm text-brand-dark/75">{live.provider ? runsAtText(live.provider) : browserKindLabel(live.browser)}</p>
         </div>
         {live.state === "running" ? (
           <div className="flex flex-wrap gap-2">

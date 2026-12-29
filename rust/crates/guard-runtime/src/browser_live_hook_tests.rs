@@ -16,7 +16,9 @@ fn home(tag: &str) -> PathBuf {
     let home = std::env::temp_dir().join(format!("hg-live-hook-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
-    let home = home.canonicalize().unwrap();
+    let home = crate::test_paths::real(home);
+    #[cfg(windows)]
+    crate::resident_state::protect_windows_private_path(&home, true, &home).unwrap();
     Connection::open(home.join(STORE_FILE_NAME)).unwrap();
     home
 }
@@ -78,6 +80,9 @@ fn result(action: &str) -> PreToolResultV1 {
 fn change(home: &Path, session: &str, change: Change<'_>) {
     let payload = navigation(session);
     let key = session_ref_digest(HARNESS, payload.as_object().unwrap()).unwrap();
+    // A step recorded a moment ago is still being written in the background, and
+    // a slow disk can hold the store longer than one caller waits for it.
+    super::super::call::flush_records_for_test();
     let store = open(home).unwrap();
     apply(&store.connection, &key, HARNESS, change, now_unix()).unwrap();
 }
@@ -106,6 +111,36 @@ fn a_stop_mid_task_leaves_no_browser_call_of_that_session_allowed() {
     change(&home, "task", Change::Continue);
     assert_eq!(decide("task", "allow", false).minimum_action, "block");
     assert_eq!(decide("other", "allow", false).decision, "allow");
+}
+
+#[test]
+fn a_deferred_strip_observation_keeps_the_same_outcome() {
+    let home = home("observation-order");
+    let decide = |action: &str, watch: bool| {
+        evaluate_for_envelope(
+            &envelope(&home, navigation("task"), watch),
+            HARNESS,
+            result(action),
+        )
+    };
+    assert!(matches!(
+        decide("allow", false).1,
+        Some(Observation::Acted(_))
+    ));
+    assert!(matches!(
+        decide("block", false).1,
+        Some(Observation::Blocked(_))
+    ));
+    assert!(decide("review", false).1.is_none());
+    assert!(matches!(
+        decide("review", true).1,
+        Some(Observation::Acted(_))
+    ));
+    change(&home, "task", Change::Stop);
+    let (verdict, observation) = decide("allow", true);
+    assert_eq!(verdict.reason_code, control::STOPPED_REASON);
+    assert!(matches!(observation, Some(Observation::Refused(_))));
+    let _ = std::fs::remove_dir_all(home);
 }
 
 #[test]
@@ -189,4 +224,39 @@ fn a_store_that_cannot_be_read_refuses_the_call() {
         refused,
         Some((control::UNREADABLE_REASON, control::UNREADABLE_LINE))
     );
+}
+
+#[test]
+fn recorder_barrier_finishes_real_fixture_writes_before_cleanup() {
+    let home = home("recorder-barrier");
+    let observed = Call::of(
+        &home,
+        "fixture-session".to_owned(),
+        HARNESS,
+        HOOK_ROUTE,
+        &json!({
+            "intent": "browser.navigation",
+            "target_origin": "https://docs.example",
+            "profile_mode": "shared",
+            "mcp_tool_name": "browser_navigate",
+        }),
+        &Map::new(),
+        None,
+    )
+    .unwrap();
+    observed.acted_soon();
+    super::super::call::flush_records_for_test();
+    {
+        let store = open(&home).unwrap();
+        let count: i64 = store
+            .connection
+            .query_row(
+                "select count(*) from browser_live_actions where session_key = ?",
+                ["fixture-session"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+    std::fs::remove_dir_all(home).expect("remove drained browser recorder fixture");
 }

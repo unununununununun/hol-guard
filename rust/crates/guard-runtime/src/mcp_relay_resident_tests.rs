@@ -327,7 +327,18 @@ fn replies_map_to_forward_or_block() {
     assert_eq!(
         reply(&serde_json::to_vec(&forward).unwrap()),
         Some(Reply::Forward {
-            ticket: "e:1".to_owned()
+            ticket: "e:1".to_owned(),
+            site_grant: false,
+        })
+    );
+    let granted = json!({
+        "schema": RESULT_SCHEMA, "outcome": "forward", "ticket": "e:1", "site_grant": true,
+    });
+    assert_eq!(
+        reply(&serde_json::to_vec(&granted).unwrap()),
+        Some(Reply::Forward {
+            ticket: "e:1".to_owned(),
+            site_grant: true,
         })
     );
     let block = json!({
@@ -398,6 +409,9 @@ fn without_a_resident_every_call_is_blocked() {
     let mut unbound = ResidentRelayAuthority {
         facts: None,
         resident: None,
+        feed: None,
+        unfed: Default::default(),
+        clean: Default::default(),
         commits: Commits::default(),
         kick: None,
         warming: false,
@@ -418,6 +432,9 @@ fn without_a_resident_every_call_is_blocked() {
     let mut unreachable = ResidentRelayAuthority {
         facts: Some(facts()),
         resident: None,
+        feed: None,
+        unfed: Default::default(),
+        clean: Default::default(),
         commits: Commits::default(),
         kick: None,
         warming: false,
@@ -445,6 +462,9 @@ fn authority() -> ResidentRelayAuthority {
     ResidentRelayAuthority {
         facts: Some(facts()),
         resident: None,
+        feed: None,
+        unfed: Default::default(),
+        clean: Default::default(),
         commits: Commits::default(),
         kick: None,
         warming: false,

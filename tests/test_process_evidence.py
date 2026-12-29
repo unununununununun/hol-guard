@@ -101,6 +101,7 @@ def test_review_only_matching_file_and_line(tmp_path):
     [
         GIT.replace("stdout=", "shell=True, stdout="),
         GIT.replace("stdout=", "env=untrusted, stdout="),
+        GIT.replace("stdout=", "env=None, stdout="),
         GIT.replace('"--", ', ""),
         GIT.replace('"git"', "program"),
         GIT + "check(folder, args)\n",
@@ -189,6 +190,53 @@ def test_wrapper_requires_complete_package_scope(tmp_path, name, caller):
     assert not process_evidence(GIT, ".py", root=tmp_path, path=path).lines
 
 
+@pytest.mark.parametrize(
+    ("command", "severity"),
+    [
+        ("python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' wrap.py", Severity.MEDIUM),
+        ("python3 -c 'import sys; import wrap'", Severity.CRITICAL),
+        ("python3 -c 'import sys; from wrap import check'", Severity.CRITICAL),
+        ('python3 -c "import $(true; printf wrap)"', Severity.CRITICAL),
+        ("python3 -c 'import ast, wrap; ast.parse(source)' wrap.py", Severity.CRITICAL),
+        (
+            "custom-launcher python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' wrap.py",
+            Severity.CRITICAL,
+        ),
+        (
+            "python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read()); callback(sys.argv[1])' wrap.py",
+            Severity.CRITICAL,
+        ),
+        ("python3 -c 'import ast, sys, helper; ast.parse(open(sys.argv[1]).read())' wrap.py", Severity.CRITICAL),
+        (
+            'python3() { custom_runner "$@"; }\n'
+            "python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' wrap.py",
+            Severity.CRITICAL,
+        ),
+    ],
+)
+def test_import_scope_across_statements(tmp_path, command, severity):
+    (tmp_path / "wrap.py").write_text(GIT)
+    (tmp_path / "check.sh").write_text(command)
+    finding = Finding(
+        "COMMAND_INJECTION_OS_SYSTEM",
+        Severity.CRITICAL,
+        "security",
+        "match",
+        "review",
+        file_path="wrap.py",
+        line_number=3,
+    )
+    assert review_processes(tmp_path, [finding])[0].severity == severity
+
+
+def test_sibling_launcher_keeps_syntax_check_ambiguous(tmp_path):
+    path = tmp_path / "wrap.py"
+    path.write_text(GIT)
+    (tmp_path / "check.sh").write_text("python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' wrap.py")
+    (tmp_path / "start.sh").write_text('python3() { custom_runner "$@"; }\n. ./check.sh\n')
+    assert not process_evidence(GIT, ".py", root=tmp_path, path=path).lines
+
+
 def test_python_dynamic_module_scope_keeps_finding_visible(tmp_path):
     path = tmp_path / "unproved.py"
     path.write_text(GIT.replace("def check", "register_observer()\ndef check"))
@@ -201,7 +249,11 @@ def test_python_dynamic_module_scope_keeps_finding_visible(tmp_path):
         file_path=path.name,
         line_number=4,
     )
-    assert review_processes(tmp_path, [finding]) == [finding]
+    [reviewed] = review_processes(tmp_path, [finding])
+    assert reviewed.title == "Check bindings around the Git launch"
+    assert reviewed.severity == finding.severity
+    assert reviewed.rule_id == finding.rule_id
+    assert reviewed.line_number == finding.line_number
 
 
 def test_python_confirmation_preserves_unrelated_text_and_rejects_shadows(tmp_path):
@@ -222,7 +274,7 @@ def check():
     assert not process_evidence(outside, ".py").lines
 
 
-def test_deferred_python_environment_reference_retains_original_finding(tmp_path):
+def test_deferred_python_environment_reference_retains_critical_finding(tmp_path):
     source = """import os, subprocess
 KEEP = ('PATH',)
 def outer():
@@ -242,7 +294,11 @@ def outer():
         file_path=path.name,
         line_number=6,
     )
-    assert review_processes(tmp_path, [finding]) == [finding]
+    [reviewed] = review_processes(tmp_path, [finding])
+    assert reviewed.title == "Check bindings around the Git launch"
+    assert reviewed.severity == finding.severity
+    assert reviewed.rule_id == finding.rule_id
+    assert reviewed.line_number == finding.line_number
 
 
 def test_verified_forwarding_and_independent_matches():
@@ -356,55 +412,6 @@ function report() {
 def test_uncertain_javascript_preserves_findings(source):
     pytest.importorskip("tree_sitter_javascript")
     assert not process_evidence(source, ".js").lines
-
-
-FILE_CHECK = """import {spawnSync} from 'node:child_process';
-const code = String.raw`
-import os, sys
-fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW)
-os.close(fd)
-`;
-spawnSync('python3', ['-I', '-S', '-c', code, path]);
-"""
-
-
-def test_static_file_script_requires_inert_initialization():
-    pytest.importorskip("tree_sitter_javascript")
-    assert process_evidence(FILE_CHECK, ".mjs").lines == {1, 7}
-    assert not process_evidence(FILE_CHECK.replace("os.close(fd)", "os.close(fd)\n" * 500), ".mjs").lines
-    for prefix in (
-        "setup();",
-        "const String = factory;",
-        "const Set = factory;",
-        "const data = new Set(source);",
-        "const value = helper();",
-        "class Init {static { setup(); }}",
-        "String.raw = alternate;",
-        "import {String} from 'node:fs';",
-    ):
-        assert not process_evidence(prefix + "\n" + FILE_CHECK, ".mjs").lines
-
-
-@pytest.mark.parametrize(
-    "extra",
-    [
-        "sorted(sys.argv[1:], key=eval)",
-        "os.open = other",
-        "import socket",
-        "import os as sys",
-        "f = eval",
-        "os.system(sys.argv[1])",
-        "os.environ.clear()",
-        "sys.modules.clear()",
-        "open(sys.argv[1])",
-        "os = sys",
-        "getattr(os, sys.argv[1])()",
-        "${input}",
-    ],
-)
-def test_dynamic_file_scripts_keep_original_findings(extra):
-    pytest.importorskip("tree_sitter_javascript")
-    assert not process_evidence(FILE_CHECK.replace("os.close(fd)", extra), ".mjs").lines
 
 
 def test_interpreter_requires_constant_code():

@@ -80,6 +80,7 @@ pub fn upload_files_marking(
             workspace.as_deref(),
             home.as_deref(),
             guard_home.as_deref(),
+            true,
         );
         if secret(text) {
             file.strict = Some(BrowserUploadStrictV1::SecretShaped);
@@ -107,11 +108,37 @@ fn paths_of(value: Option<&Value>) -> Vec<&str> {
         .collect()
 }
 
+/// The full path and card metadata of a sign-in file. Never stat its size if classified strict.
+/// Nothing here opens the file.
+pub(crate) fn one_file(
+    text: &str,
+    workspace: Option<&Path>,
+    home: Option<&Path>,
+) -> (PathBuf, BrowserCardFileV1) {
+    let workspace = workspace.map(resolved);
+    let home = home.map(resolved);
+    let guard_home = crate::browser_guard_origin::current_guard_home().map(|path| resolved(&path));
+    let given = expand_home(text, home.as_deref());
+    let full = match workspace.as_deref() {
+        Some(root) if given.is_relative() => root.join(given),
+        _ => given,
+    };
+    let file = describe(
+        text,
+        workspace.as_deref(),
+        home.as_deref(),
+        guard_home.as_deref(),
+        false,
+    );
+    (full, file)
+}
+
 fn describe(
     text: &str,
     workspace: Option<&Path>,
     home: Option<&Path>,
     guard_home: Option<&Path>,
+    include_strict_size: bool,
 ) -> BrowserCardFileV1 {
     let given = expand_home(text, home);
     let joined = match workspace {
@@ -119,10 +146,6 @@ fn describe(
         _ => given,
     };
     let path = resolved(&joined);
-    let size = std::fs::metadata(&path)
-        .ok()
-        .filter(std::fs::Metadata::is_file)
-        .map(|metadata| metadata.len());
     let inside = workspace.and_then(|root| path.strip_prefix(root).ok());
     // A link is judged by its own name and by the file it leads to: either can be secret-shaped.
     let named = folded(&joined);
@@ -143,6 +166,15 @@ fn describe(
     } else {
         None
     };
+    // Sign-in cards do not need size metadata from restricted paths.
+    let size = if strict.is_some() && !include_strict_size {
+        None
+    } else {
+        std::fs::metadata(&path)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .map(|metadata| metadata.len())
+    };
     BrowserCardFileV1 {
         name: display_name(&path, inside, home),
         size,
@@ -152,12 +184,22 @@ fn describe(
 
 fn display_name(path: &Path, inside: Option<&Path>, home: Option<&Path>) -> String {
     if let Some(relative) = inside.filter(|relative| !relative.as_os_str().is_empty()) {
-        return relative.to_string_lossy().into_owned();
+        return shown(relative);
     }
     if let Some(relative) = home.and_then(|home| path.strip_prefix(home).ok()) {
-        return format!("~/{}", relative.to_string_lossy());
+        return format!("~/{}", shown(relative));
     }
-    path.to_string_lossy().into_owned()
+    shown(path)
+}
+
+/// The path as a card shows it, with `/` between its folders on Windows too.
+fn shown(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        text.replace('\\', "/")
+    } else {
+        text.into_owned()
+    }
 }
 
 fn expand_home(text: &str, home: Option<&Path>) -> PathBuf {
